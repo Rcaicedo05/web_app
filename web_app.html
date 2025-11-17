@@ -1,0 +1,656 @@
+import React, { useState, useEffect } from 'react';
+import { ShoppingCart, Plus, Minus, Trash2, Search, X, Loader2, Send } from 'lucide-react';
+import { initializeApp } from 'firebase/app';
+import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from 'firebase/auth';
+import { 
+  getFirestore, 
+  doc, 
+  setDoc, 
+  onSnapshot, 
+  deleteDoc 
+} from 'firebase/firestore';
+
+// --- Global variables (MANDATORY for Canvas environment) ---
+// These variables are provided by the environment and must be used as-is.
+const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+const firebaseConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : {};
+const initialAuthToken = typeof __initial_auth_token !== 'undefined' ? __initial_auth_token : undefined;
+
+const CART_DOC_PATH = (userId) => `/artifacts/${appId}/users/${userId}/cart/currentCart`;
+
+const App = () => {
+  // Estado de la Aplicación
+  const [cart, setCart] = useState([]);
+  const [activeCategory, setActiveCategory] = useState('ensaladas');
+  const [searchTerm, setSearchTerm] = useState('');
+  const [showCart, setShowCart] = useState(false);
+  const [showOrderModal, setShowOrderModal] = useState(false);
+  
+  // Estado de Firebase
+  const [db, setDb] = useState(null);
+  const [auth, setAuth] = useState(null);
+  const [userId, setUserId] = useState(null);
+  const [isAuthReady, setIsAuthReady] = useState(false);
+
+  // --- 1. Inicialización y Autenticación de Firebase ---
+  useEffect(() => {
+    if (Object.keys(firebaseConfig).length === 0) {
+      console.error("Firebase config is missing. Data persistence will be disabled.");
+      setIsAuthReady(true);
+      return;
+    }
+
+    try {
+      const app = initializeApp(firebaseConfig);
+      const firestoreDb = getFirestore(app);
+      const firestoreAuth = getAuth(app);
+      
+      setDb(firestoreDb);
+      setAuth(firestoreAuth);
+
+      onAuthStateChanged(firestoreAuth, async (user) => {
+        if (user) {
+          setUserId(user.uid);
+          setIsAuthReady(true);
+        } else {
+          // Si no hay usuario, intentamos iniciar sesión con token personalizado o anónimamente
+          try {
+            if (initialAuthToken) {
+              await signInWithCustomToken(firestoreAuth, initialAuthToken);
+            } else {
+              await signInAnonymously(firestoreAuth);
+            }
+          } catch (error) {
+            console.error("Error during Firebase sign-in:", error);
+            setIsAuthReady(true); // Continuar aunque falle la autenticación
+          }
+        }
+      });
+    } catch (e) {
+      console.error("Error initializing Firebase:", e);
+      setIsAuthReady(true);
+    }
+  }, []);
+
+  // --- 2. Carga del Carrito (onSnapshot) ---
+  useEffect(() => {
+    if (!isAuthReady || !db || !userId) return;
+
+    const cartDocRef = doc(db, CART_DOC_PATH(userId));
+    
+    // Escucha en tiempo real los cambios en el carrito
+    const unsubscribe = onSnapshot(cartDocRef, (docSnap) => {
+      if (docSnap.exists()) {
+        const data = docSnap.data();
+        if (data && data.items) {
+          setCart(data.items);
+        }
+      } else {
+        // Si no existe, inicializa el carrito localmente
+        setCart([]);
+      }
+    }, (error) => {
+      console.error("Error listening to cart changes:", error);
+    });
+
+    // Función de limpieza para desuscribirse del listener
+    return () => unsubscribe();
+  }, [isAuthReady, db, userId]);
+
+  // Función para guardar el carrito en Firestore
+  const saveCartToDb = async (currentCart) => {
+    if (!db || !userId) {
+      console.warn("Firestore not ready or user not authenticated. Cannot save cart.");
+      return;
+    }
+    try {
+      const cartDocRef = doc(db, CART_DOC_PATH(userId));
+      // Guardamos el array de items bajo el campo 'items'
+      await setDoc(cartDocRef, { items: currentCart, lastUpdated: new Date() }, { merge: true });
+    } catch (error) {
+      console.error('Error saving cart to Firestore:', error);
+    }
+  };
+
+  // --- 3. Sincronización Local -> Firebase (Cart Change) ---
+  useEffect(() => {
+    // Solo sincroniza si Firebase está listo y el carrito no está vacío
+    if (isAuthReady && db && userId) {
+      saveCartToDb(cart);
+    }
+  }, [cart, isAuthReady, db, userId]);
+
+
+  // Datos del Menú (sin cambios)
+  const menuData = {
+    ensaladas: [
+      { name: 'Ensalada pequeña', price: 8500, desc: 'Fruta picada, una bola de helado, queso, crema de leche y galleta' },
+      { name: 'Ensalada mediana', price: 12000, desc: 'Fruta picada, dos bolas de helado, queso, crema de leche y galleta' },
+      { name: 'Ensalada grande', price: 16000, desc: 'Fruta picada, tres bolas de helado, queso, crema de leche, barquillos y cereza' },
+      { name: 'Ensalada especial', price: 19500, desc: 'Fruta picada, tres bolas de helado, queso, crema de leche, barquillos, cerezas, masmelos, mym y chispas' },
+      { name: 'Ensalada mega', price: 26000, desc: 'Fruta picada, cuatro bolas de helado, doble porción de queso, crema de leche, barquillos y cerezas' },
+      { name: 'Ensalada familiar', price: 35000, desc: 'Fruta picada, seis bolas de helado, triple porción de queso, crema de leche, barquillos, galletas y cerezas' },
+      { name: 'Ensalada tropical', price: 22000, desc: 'Kiwi, fresa, durazno, manzana, breva, uvas, dos bolas de helado, queso, crema de leche, barquillos y cerezas' },
+      { name: 'Ensalada frutos verdes', price: 19500, desc: 'Kiwi, manzana verde, pera, dos bolas de helado, queso, crema de leche y barquillos' },
+      { name: 'Fruta picada', price: 8500, desc: 'Fruta picada' }
+    ],
+    salpicon: [
+      { name: 'Salpicón', price: 4000 },
+      { name: 'Salpipapado', price: 9000 },
+      { name: 'Salpicón con helado y galleta', price: 10000, desc: 'Una bola de helado, masmelos y galleta' },
+      { name: 'Salpinisto', price: 12500, desc: 'Una bola de helado, queso, masmelos y galleta' },
+      { name: 'Salpicón especial', price: 12500, desc: 'Una bola de helado, queso, masmelos, chantilli, cereza y barquillo' },
+      { name: 'Salpijumbo', price: 15000, desc: 'Dos bolas de helado, doble porción de queso, masmelos, barquillo y mym' }
+    ],
+    infantiles: [
+      { name: 'Gusanito', price: 10000, desc: 'Tres bolas de helado, gomitas, masmelos y barquillos' },
+      { name: 'Osito', price: 10000, desc: 'Dos bolas de helado, queso, crema chantilli, masmelos y galletas de chocolate' },
+      { name: 'Aranita', price: 10000, desc: 'Dos bolas de helado, gomitas, mym y chispas de chocolate' },
+      { name: 'Payasito', price: 10000, desc: 'Dos bolas de helado, cono de galleta, crema chantilli, masmelos y chispas de colores' }
+    ],
+    especiales: [
+      { name: 'Copa delicia sencilla', price: 10500, desc: 'Dos bolas de helado, queso, galletas, cereza y salsas' },
+      { name: 'Copa de helado sencilla', price: 10500, desc: 'Dos bolas de helado, cereza, barquillo y salsas' },
+      { name: 'Chocohelado', price: 14000, desc: 'Ponqué de chocolate, fresas, dos bolas de helado, crema de leche, chantilli, masmelos, cereza, barquillos y salsas' },
+      { name: 'Banana split', price: 12500, desc: 'Banano, una bola de helado, queso, crema de leche, chantilli, cereza, barquillo y leche condensada' },
+      { name: 'Papayazo', price: 12500, desc: 'Papaya, una bola de helado, queso, crema de leche, chantilli, cereza, barquillo y leche condensada' },
+      { name: 'Delicias de sandía', price: 16500, desc: 'Sandía, dos bolas de helado, queso, crema de leche, chantilli, cereza, barquillos y leche condensada' },
+      { name: 'Delicias placer de brevas', price: 14500, desc: 'Brevas en almíbar, una bola de helado, queso, crema de leche, chantilli, barquillos y leche condensada' },
+      { name: 'Delicias de piña', price: 13500, desc: 'Piña, una bola de helado, queso, crema de leche, chantilli, barquillos y leche condensada' },
+      { name: 'Delicias de milo', price: 16500, desc: 'Galletas de milo, dos bolas de helado, queso, crema de leche, chantilli, milo en polvo, barquillos y leche condensada' },
+      { name: 'Delicias placer de chocolate', price: 17000, desc: 'Galletas de chocolate, dos bolas de helado, banano, queso, crema de leche, chantilli, barquillos y leche condensada' },
+      { name: 'Delicias de kiwi', price: 15000, desc: 'Kiwi, una bola de helado, queso, crema de leche, chantilli, barquillos, cereza y leche condensada' },
+      { name: 'Delicias de maracuyá', price: 17000, desc: 'Maracuyá en almíbar, dos bolas de helado, queso, crema de leche, chantilli, barquillos, cereza y leche condensada' }
+    ],
+    tradicionales: [
+      { name: 'Bola de helado en vaso', price: 3500 },
+      { name: 'Cono sencillo', price: 4500 },
+      { name: 'Cono Doble', price: 8000 },
+      { name: 'Banana Split', price: 13500, desc: 'Banano, queso, tres bolas de helado, crema de leche, chantilli, masmelos, barquillos, mym, cereza y salsas' },
+      { name: 'Mega banana Split', price: 23000, desc: 'Doble banano, doble queso, cinco bolas de helado, crema de leche, chantilli, masmelos, barquillos, mym, cerezas y salsas' },
+      { name: 'Brownie con helado', price: 12000, desc: 'Brownie, dos bolas de helado, queso, crema de leche, chantilli, masmelos, cereza, barquillos y salsas' },
+      { name: 'Fresa con crema', price: 13500, desc: 'Fresas, queso, una bola de helado, crema de leche, chantilli y leche condensada' },
+      { name: 'Canasta de helado', price: 13000, desc: 'Canasta de galleta, tres bolas de helado, masmelos, mym, barquillos, cereza y salsas' }
+    ],
+    bebidas: [
+      { name: 'Malteadas de helado', price: 15000 },
+      { name: 'Milo frío', price: 6500 },
+      { name: 'Jugos naturales en leche', price: 8000 },
+      { name: 'Jugos naturales en agua', price: 7000 },
+      { name: 'Limonada de coco pequeña', price: 7000 },
+      { name: 'Limonada de coco grande', price: 9000 },
+      { name: 'Granizados en agua', price: 7000 },
+      { name: 'Granizados en leche', price: 8000 },
+      { name: 'Cítricas', price: 6500 },
+      { name: 'Cerveza', price: 8000 },
+      { name: 'Jamaica preparada', price: 8000 },
+      { name: 'Soda preparada', price: 8000 },
+      { name: 'Ginger preparada', price: 8000 },
+      { name: 'Michelada', price: 14000 }
+    ],
+    bebidasPersonales: [
+      { name: 'Bretaña', price: 3500 },
+      { name: 'Colombiana', price: 3500 },
+      { name: 'Gatorade', price: 4000 },
+      { name: 'Pepsi', price: 3500 },
+      { name: 'Ponymalta pequeña', price: 2000 },
+      { name: 'Sevenup', price: 3500 },
+      { name: 'Ginger', price: 3500 },
+      { name: 'Saborizada Maracuyá', price: 2500 },
+      { name: 'Postobon Litro', price: 4000 },
+      { name: 'Postobon 1.5L', price: 5500 },
+      { name: 'Coca cola 1.5L', price: 8000 },
+      { name: 'Coca Cola 1.75L', price: 9000 },
+      { name: 'Coca Cola 2.5L', price: 12000 }
+    ],
+    burbu: [
+      { name: 'Burbu sin alcohol Arándanos', price: 14000 },
+      { name: 'Burbu sin alcohol Fresa', price: 14000 },
+      { name: 'Burbu sin alcohol Mango biche', price: 14000 },
+      { name: 'Burbu sin alcohol Maracuyá', price: 14000 },
+      { name: 'Burbu con alcohol Arándanos', price: 16000 },
+      { name: 'Burbu con alcohol Fresa', price: 16000 },
+      { name: 'Burbu con alcohol Mango biche', price: 16000 },
+      { name: 'Burbu con alcohol Maracuyá', price: 16000 }
+    ],
+    cervezas: [
+      { name: 'Corona botella', price: 7000 },
+      { name: 'Coronita', price: 5000 },
+      { name: 'Stella botella', price: 7000 },
+      { name: 'Águila light lata', price: 4000 },
+      { name: 'Águila negra lata', price: 4000 },
+      { name: 'Águila sin alcohol lata', price: 3500 },
+      { name: 'Budweiser lata', price: 4000 },
+      { name: 'Club colombia dorada lata', price: 4000 },
+      { name: 'Club colombia trigo lata', price: 6000 },
+      { name: 'Costeña lata', price: 4000 },
+      { name: 'Poker lata', price: 4000 },
+      { name: 'Reddis lata', price: 6000 }
+    ],
+    energizantes: [
+      { name: 'Amper', price: 4000 },
+      { name: 'Energy pool', price: 2000 },
+      { name: 'Spartan', price: 3500 },
+      { name: 'Vive100 verde', price: 4000 },
+      { name: 'Speed max', price: 2500 }
+    ],
+    salchipapas: [
+      { name: 'Salchipapa sencilla', price: 19000, desc: 'Papas, salchicha, queso y huevo' },
+      { name: 'Choripapa', price: 21000, desc: 'Papas, chorizo, queso y huevo' },
+      { name: 'Salchipapa con pollo o carne', price: 21000, desc: 'Papas, salchicha, pollo o carne, queso y huevo' },
+      { name: 'Salchipapa mixta', price: 27000, desc: 'Papas, salchicha, pollo, carne, maíz, queso y huevo' },
+      { name: 'Salchipapa de todito', price: 42000, desc: 'Papas, salchicha, pollo, carne, chorizo, tocineta, hamburguesa, maíz, cebolla, queso y huevo' }
+    ],
+    mazorcadas: [
+      { name: 'Mazorcada con pollo o carne', price: 21000, desc: 'Maíz, pollo o carne, queso, cebolla, papa riple y huevo' },
+      { name: 'Mazorcada mixta', price: 27000, desc: 'Maíz, pollo, carne, queso, cebolla, papa riple y huevo' },
+      { name: 'Mazorcada tres carnes', price: 40000, desc: 'Maíz, pollo, carne, chorizo, tocineta, hamburguesa, queso, cebolla, papa riple y huevo' }
+    ],
+    carnes: [
+      { name: 'Churrasco', price: 32000, desc: '300g churrasco, papas, yucas, ensalada y huevo' },
+      { name: 'Pechuga a la plancha', price: 30000, desc: '300g pechuga, papas, ensalada y huevo' },
+      { name: 'Pechuga gratinada', price: 33000, desc: '300g pechuga gratinada, papas, ensalada y huevo' },
+      { name: 'Pechuga con champiñones', price: 35000, desc: '300g pechuga con champiñones, papas, yucas, ensalada y huevo' },
+      { name: 'Punta de anca', price: 34000, desc: '300g punta de anca, papas, yucas, ensalada y huevo' },
+      { name: 'Costillas', price: 27000, desc: 'Costillas, papas, ensalada y huevo' },
+      { name: 'Lomo de cerdo', price: 30000, desc: 'Lomo de cerdo, papas, ensalada y huevo' }
+    ],
+    adicionales: [
+      { name: 'Queso', price: 3500 },
+      { name: 'Bola de helado', price: 3500 },
+      { name: 'Mym', price: 3000 },
+      { name: 'Masmelos o gomitas', price: 2500 },
+      { name: 'Cerezas', price: 3500 },
+      { name: 'Barquillos', price: 1000 },
+      { name: 'Chantilli', price: 3500 },
+      { name: 'Porción extra', price: 7000 },
+      { name: 'Carne o pollo', price: 6500 },
+      { name: 'Carne hamburguesa', price: 6500 },
+      { name: 'Huevos de codorniz', price: 1000 },
+      { name: 'Maíz', price: 4000 },
+      { name: 'Tocineta', price: 3500 }
+    ]
+  };
+
+  const categories = {
+    ensaladas: '🥗 Ensaladas',
+    salpicon: '🥤 Salpicón',
+    infantiles: '👶 Infantiles',
+    especiales: '⭐ Especiales',
+    tradicionales: '🍨 Tradicionales',
+    bebidas: '🥤 Bebidas',
+    bebidasPersonales: '🥫 Gaseosas',
+    burbu: '🍹 Burbu',
+    cervezas: '🍺 Cervezas',
+    energizantes: '⚡ Energizantes',
+    salchipapas: '🌭 Salchipapas',
+    mazorcadas: '🌽 Mazorcadas',
+    carnes: '🥩 Carnes',
+    adicionales: '➕ Adicionales'
+  };
+
+  // --- Lógica del Carrito ---
+
+  const addToCart = (item) => {
+    setCart(prevCart => {
+      const existingItem = prevCart.find(cartItem => cartItem.name === item.name);
+      if (existingItem) {
+        return prevCart.map(cartItem =>
+          cartItem.name === item.name
+            ? { ...cartItem, quantity: cartItem.quantity + 1 }
+            : cartItem
+        );
+      } else {
+        return [...prevCart, { ...item, quantity: 1 }];
+      }
+    });
+  };
+
+  const updateQuantity = (itemName, delta) => {
+    setCart(prevCart =>
+      prevCart.map(item =>
+        item.name === itemName
+          ? { ...item, quantity: Math.max(0, item.quantity + delta) }
+          : item
+      ).filter(item => item.quantity > 0)
+    );
+  };
+
+  const removeFromCart = (itemName) => {
+    setCart(prevCart => prevCart.filter(item => item.name !== itemName));
+  };
+
+  const clearCart = async () => {
+    setCart([]);
+    if (db && userId) {
+      try {
+        await deleteDoc(doc(db, CART_DOC_PATH(userId)));
+      } catch (error) {
+        console.error('Error limpiando carrito en Firestore:', error);
+      }
+    }
+  };
+
+  const getTotal = () => {
+    return cart.reduce((sum, item) => sum + (item.price * item.quantity), 0);
+  };
+
+  const generateOrderText = () => {
+    let orderText = '--- PEDIDO Simples Delicias ---\n\n';
+    cart.forEach(item => {
+      orderText += `${item.quantity}x ${item.name} $${(item.price * item.quantity).toLocaleString()}\n`;
+    });
+    orderText += `\nTOTAL: $${getTotal().toLocaleString()}`;
+    return orderText;
+  };
+
+  const filteredItems = Object.values(menuData).flat().filter(item =>
+    item.name.toLowerCase().includes(searchTerm.toLowerCase())
+  );
+  
+  // Si hay un término de búsqueda, muestra todos los resultados de todas las categorías
+  const itemsToDisplay = searchTerm
+    ? filteredItems
+    : menuData[activeCategory]?.filter(item => item.name.toLowerCase().includes(searchTerm.toLowerCase())) || [];
+
+  const handleConfirmOrder = () => {
+    if (cart.length === 0) return;
+    setShowOrderModal(true);
+  };
+  
+  const copyToClipboard = (text) => {
+    if (navigator.clipboard) {
+        navigator.clipboard.writeText(text).then(() => {
+            console.log('Texto copiado al portapapeles');
+        }).catch(err => {
+            // Fallback for clipboard access restriction (common in iframes)
+            const textArea = document.createElement("textarea");
+            textArea.value = text;
+            document.body.appendChild(textArea);
+            textArea.select();
+            document.execCommand('copy');
+            document.body.removeChild(textArea);
+            console.log('Copiado con fallback.');
+        });
+    } else {
+        // Fallback for older browsers
+        const textArea = document.createElement("textarea");
+        textArea.value = text;
+        document.body.appendChild(textArea);
+        textArea.select();
+        document.execCommand('copy');
+        document.body.removeChild(textArea);
+        console.log('Copiado con fallback.');
+    }
+  };
+
+
+  // --- Componente de Modal de Confirmación ---
+  const OrderConfirmationModal = ({ show, onClose, orderText }) => {
+    if (!show) return null;
+    
+    const handleCopyAndClose = () => {
+        copyToClipboard(orderText);
+        onClose();
+        clearCart();
+    };
+
+    return (
+      <div className="fixed inset-0 bg-black bg-opacity-70 flex items-center justify-center z-[100]" onClick={onClose}>
+        <div 
+          className="bg-white rounded-2xl shadow-2xl p-6 m-4 w-full max-w-sm transform transition-all scale-100"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div className="flex justify-between items-start mb-4">
+            <h3 className="text-xl font-bold text-green-600 flex items-center gap-2">
+              <Send size={24} /> ¡Pedido Confirmado!
+            </h3>
+            <button onClick={onClose} className="text-gray-400 hover:text-gray-600">
+              <X size={24} />
+            </button>
+          </div>
+
+          <p className="text-gray-700 mb-4">Tu pedido ha sido generado. Copia el resumen para enviarlo a WhatsApp, etc.</p>
+          
+          <div className="bg-gray-100 p-4 rounded-xl border border-gray-200 whitespace-pre-wrap text-sm font-mono max-h-40 overflow-y-auto mb-4">
+            {orderText}
+          </div>
+
+          <button
+            onClick={handleCopyAndClose}
+            className="w-full bg-gradient-to-r from-green-500 to-green-600 text-white py-3 rounded-xl font-bold hover:shadow-lg transition-all"
+          >
+            Copiar y Limpiar Carrito
+          </button>
+        </div>
+      </div>
+    );
+  };
+
+
+  if (!isAuthReady) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-gray-50">
+        <Loader2 size={32} className="animate-spin text-pink-500" />
+        <p className="ml-2 text-pink-600 font-semibold">Cargando aplicación...</p>
+      </div>
+    );
+  }
+
+  // --- Renderización Principal ---
+  return (
+    <div className="min-h-screen bg-gradient-to-br from-pink-50 via-white to-yellow-50 font-sans">
+      
+      {/* Modal de Confirmación */}
+      <OrderConfirmationModal
+        show={showOrderModal}
+        onClose={() => setShowOrderModal(false)}
+        orderText={generateOrderText()}
+      />
+
+      {/* Header Fijo */}
+      <div className="bg-gradient-to-r from-pink-500 to-yellow-400 text-white p-4 sticky top-0 z-40 shadow-lg">
+        <div className="max-w-6xl mx-auto">
+          <div className="flex justify-between items-center mb-4">
+            <h1 className="text-3xl font-extrabold tracking-tight">🍨 Simples Delicia's</h1>
+            <button
+              onClick={() => setShowCart(!showCart)}
+              className="relative bg-white text-pink-500 p-3 rounded-full shadow-lg hover:scale-110 transition-transform focus:outline-none"
+            >
+              <ShoppingCart size={24} />
+              {cart.length > 0 && (
+                <span className="absolute -top-1 -right-1 bg-red-600 text-white text-xs rounded-full w-5 h-5 flex items-center justify-center font-bold">
+                  {cart.reduce((sum, item) => sum + item.quantity, 0)}
+                </span>
+              )}
+            </button>
+          </div>
+          
+          {/* Barra de Búsqueda */}
+          <div className="relative">
+            <Search className="absolute left-3 top-3 text-gray-400" size={20} />
+            <input
+              type="text"
+              placeholder="Buscar productos..."
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+              className="w-full pl-10 pr-4 py-3 rounded-full text-gray-800 placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-yellow-300 transition-shadow"
+            />
+          </div>
+          
+          {/* ID de Usuario (MANDATORIO para apps colaborativas/persistentes) */}
+          {userId && (
+            <p className="text-xs mt-2 opacity-70 truncate">ID Usuario: {userId}</p>
+          )}
+        </div>
+      </div>
+
+      {/* Selector de Categorías */}
+      <div className={`sticky ${searchTerm ? 'top-20' : 'top-28'} z-30 bg-white shadow-md overflow-x-auto transition-all duration-300`}>
+        <div className="flex gap-2 p-3 max-w-6xl mx-auto">
+          {Object.entries(categories).map(([key, label]) => (
+            <button
+              key={key}
+              onClick={() => {
+                setActiveCategory(key);
+                setSearchTerm(''); // Limpia búsqueda al cambiar de categoría
+              }}
+              className={`px-4 py-2 rounded-full whitespace-nowrap text-sm font-semibold transition-all ${
+                activeCategory === key && !searchTerm
+                  ? 'bg-gradient-to-r from-pink-500 to-yellow-400 text-white shadow-lg scale-105'
+                  : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
+              } ${searchTerm && 'opacity-50 pointer-events-none'}`} // Deshabilita botones en modo búsqueda
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* Lista de Productos */}
+      <div className="max-w-6xl mx-auto p-4 pb-24">
+        {searchTerm && (
+          <h2 className="text-2xl font-bold text-gray-800 mb-4">Resultados de búsqueda ({itemsToDisplay.length})</h2>
+        )}
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          {itemsToDisplay.map((item, index) => (
+            <div
+              key={item.name + index}
+              className="bg-white rounded-2xl shadow-xl p-5 hover:shadow-2xl transition-all border-2 border-pink-100"
+            >
+              <div className="flex flex-col h-full">
+                <div className="flex-1 mb-3">
+                  <h3 className="text-xl font-extrabold text-gray-800 mb-1">{item.name}</h3>
+                  {item.desc && (
+                    <p className="text-sm text-gray-600 line-clamp-2">{item.desc}</p>
+                  )}
+                </div>
+                
+                <div className="mt-auto">
+                  <p className="text-3xl font-extrabold text-pink-600 mb-3">
+                    ${item.price.toLocaleString()}
+                  </p>
+                  <button
+                    onClick={() => addToCart(item)}
+                    className="w-full bg-gradient-to-r from-pink-500 to-yellow-400 text-white py-3 rounded-xl font-semibold hover:shadow-xl hover:scale-[1.02] transition-all duration-300 flex items-center justify-center gap-2 transform"
+                  >
+                    <Plus size={20} />
+                    Añadir al Carrito
+                  </button>
+                </div>
+              </div>
+            </div>
+          ))}
+          
+          {itemsToDisplay.length === 0 && (
+            <div className="col-span-full text-center py-10 bg-white rounded-2xl shadow-lg border-2 border-gray-100">
+                <p className="text-xl text-gray-500 font-semibold">No se encontraron productos.</p>
+                <p className="text-sm text-gray-400 mt-2">Intenta con otro término o categoría.</p>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Sidebar/Modal del Carrito */}
+      {showCart && (
+        <div className="fixed inset-0 bg-black bg-opacity-60 z-50" onClick={() => setShowCart(false)}>
+          <div
+            className="absolute right-0 top-0 bottom-0 w-full max-w-md bg-white shadow-2xl overflow-y-auto flex flex-col h-full transition-transform duration-300 transform translate-x-0"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Encabezado del Carrito */}
+            <div className="flex-shrink-0 sticky top-0 bg-gradient-to-r from-pink-500 to-yellow-400 text-white p-6 z-10 shadow-lg">
+              <div className="flex justify-between items-center">
+                <h2 className="text-2xl font-bold">Tu Pedido</h2>
+                <button
+                  onClick={() => setShowCart(false)}
+                  className="bg-white text-pink-500 p-2 rounded-full hover:scale-110 transition-transform focus:outline-none"
+                >
+                  <X size={24} />
+                </button>
+              </div>
+            </div>
+
+            {/* Lista de Items del Carrito */}
+            <div className="flex-1 p-6 overflow-y-auto">
+              {cart.length === 0 ? (
+                <div className="text-center py-12">
+                  <ShoppingCart size={48} className="text-pink-300 mx-auto mb-4" />
+                  <p className="text-gray-400 text-lg font-semibold">Tu carrito está vacío</p>
+                  <p className="text-gray-400 text-sm mt-1">¡Agrega productos deliciosos!</p>
+                </div>
+              ) : (
+                cart.map((item, index) => (
+                  <div key={index} className="bg-pink-50 rounded-xl p-4 mb-3 border border-pink-200">
+                    <div className="flex justify-between items-start mb-3">
+                      <h3 className="font-bold text-gray-800 flex-1 pr-4">{item.name}</h3>
+                      <button
+                        onClick={() => removeFromCart(item.name)}
+                        className="text-red-500 hover:bg-red-100 p-1 rounded-full transition-colors focus:outline-none"
+                        aria-label="Eliminar producto"
+                      >
+                        <Trash2 size={18} />
+                      </button>
+                    </div>
+                    
+                    <div className="flex justify-between items-center">
+                      <div className="flex items-center gap-2 bg-white rounded-lg shadow-md">
+                        <button
+                          onClick={() => updateQuantity(item.name, -1)}
+                          className="bg-pink-500 text-white p-2 rounded-l-lg hover:bg-pink-600 transition-colors"
+                        >
+                          <Minus size={16} />
+                        </button>
+                        <span className="font-bold text-lg px-2 text-gray-800">{item.quantity}</span>
+                        <button
+                          onClick={() => updateQuantity(item.name, 1)}
+                          className="bg-pink-500 text-white p-2 rounded-r-lg hover:bg-pink-600 transition-colors"
+                        >
+                          <Plus size={16} />
+                        </button>
+                      </div>
+                      <p className="text-2xl font-extrabold text-pink-600">
+                        ${(item.price * item.quantity).toLocaleString()}
+                      </p>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+            
+            {/* Pie de Carrito (Total y Botones) */}
+            {cart.length > 0 && (
+              <div className="flex-shrink-0 sticky bottom-0 bg-white p-6 border-t-2 border-pink-200 shadow-inner">
+                <div className="bg-gradient-to-r from-pink-100 to-yellow-100 rounded-xl p-4 mb-4">
+                  <div className="flex justify-between items-center">
+                    <span className="text-xl font-bold text-gray-800">Total:</span>
+                    <span className="text-3xl font-extrabold text-pink-600">
+                      ${getTotal().toLocaleString()}
+                    </span>
+                  </div>
+                </div>
+
+                <button
+                  onClick={handleConfirmOrder}
+                  className="w-full bg-gradient-to-r from-green-500 to-green-600 text-white py-4 rounded-xl font-bold text-lg hover:shadow-xl hover:scale-[1.02] transition-all duration-300 mb-3 transform"
+                >
+                  <Send size={20} className="inline-block mr-2" />
+                  Confirmar Pedido
+                </button>
+
+                <button
+                  onClick={clearCart}
+                  className="w-full bg-red-500 text-white py-3 rounded-xl font-semibold hover:bg-red-600 transition-colors focus:outline-none"
+                >
+                  Limpiar Carrito
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
+
+export default App;
